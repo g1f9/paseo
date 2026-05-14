@@ -48,8 +48,15 @@ import {
   MicVocal,
   FileSymlink,
 } from "lucide-react-native";
-import { StyleSheet, withUnistyles } from "react-native-unistyles";
+import { StyleSheet, withUnistyles, useUnistyles } from "react-native-unistyles";
 import type { Theme } from "@/styles/theme";
+import {
+  highlightCode,
+  darkHighlightColors,
+  lightHighlightColors,
+  type HighlightToken,
+  type HighlightStyle,
+} from "@getpaseo/highlight";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import Animated, {
   Easing,
@@ -1392,6 +1399,107 @@ function MarkdownInheritedText({
   return <Text style={style}>{children}</Text>;
 }
 
+const FENCE_LANGUAGE_TO_EXTENSION: Record<string, string> = {
+  javascript: "js",
+  js: "js",
+  jsx: "jsx",
+  typescript: "ts",
+  ts: "ts",
+  tsx: "tsx",
+  python: "py",
+  py: "py",
+  rust: "rs",
+  rs: "rs",
+  go: "go",
+  golang: "go",
+  java: "java",
+  c: "c",
+  "c++": "cpp",
+  cpp: "cpp",
+  cxx: "cpp",
+  cc: "cpp",
+  "objective-c": "m",
+  objc: "m",
+  php: "php",
+  ruby: "rb",
+  rb: "rb",
+  json: "json",
+  yaml: "yaml",
+  yml: "yml",
+  html: "html",
+  htm: "htm",
+  xml: "xml",
+  css: "css",
+  scss: "scss",
+  markdown: "md",
+  md: "md",
+  mdx: "mdx",
+  elixir: "ex",
+  ex: "ex",
+  exs: "exs",
+};
+
+function fenceLanguageToFilename(info: string | undefined | null): string {
+  if (!info) return "";
+  const lang = info.trim().split(/\s+/, 1)[0].toLowerCase();
+  if (!lang) return "";
+  const ext = FENCE_LANGUAGE_TO_EXTENSION[lang] ?? lang;
+  return `code.${ext}`;
+}
+
+interface HighlightedFenceProps {
+  content: string;
+  language: string | undefined | null;
+  inheritedStyles: TextStyle;
+  textStyle: TextStyle;
+}
+
+function HighlightedFence({
+  content,
+  language,
+  inheritedStyles,
+  textStyle,
+}: HighlightedFenceProps) {
+  const { theme } = useUnistyles();
+  const isDark = theme.colorScheme === "dark";
+  const colorMap: Record<HighlightStyle, string> = isDark
+    ? darkHighlightColors
+    : lightHighlightColors;
+
+  const lines = useMemo<HighlightToken[][] | null>(() => {
+    const filename = fenceLanguageToFilename(language);
+    if (!filename) return null;
+    return highlightCode(content ?? "", filename);
+  }, [content, language]);
+
+  const wrapperStyle = useMemo(
+    () => [inheritedStyles, textStyle],
+    [inheritedStyles, textStyle],
+  );
+
+  if (!lines) {
+    return <Text style={wrapperStyle}>{content}</Text>;
+  }
+
+  return (
+    <Text style={wrapperStyle}>
+      {lines.map((tokens, lineIndex) => (
+        <Text key={lineIndex}>
+          {tokens.map((token, tokenIndex) => {
+            const color = token.style ? (colorMap[token.style] ?? undefined) : undefined;
+            return (
+              <Text key={tokenIndex} style={color ? { color } : undefined}>
+                {token.text}
+              </Text>
+            );
+          })}
+          {lineIndex < lines.length - 1 ? "\n" : ""}
+        </Text>
+      ))}
+    </Text>
+  );
+}
+
 interface MarkdownInheritedCodeLinkProps {
   href: string;
   inheritedStyles: TextStyle;
@@ -1540,15 +1648,22 @@ export const AssistantMessage = memo(function AssistantMessage({
         _parent: ASTNode[],
         styles: MarkdownStyles,
         inheritedStyles: TextStyle = {},
-      ) => (
-        <MarkdownInheritedText
-          key={node.key}
-          inheritedStyles={inheritedStyles}
-          textStyle={styles.fence}
-        >
-          {node.content}
-        </MarkdownInheritedText>
-      ),
+      ) => {
+        let content = typeof node.content === "string" ? node.content : "";
+        if (content.endsWith("\n")) {
+          content = content.slice(0, -1);
+        }
+        const language = (node as ASTNode & { sourceInfo?: string }).sourceInfo;
+        return (
+          <HighlightedFence
+            key={node.key}
+            content={content}
+            language={language}
+            inheritedStyles={inheritedStyles}
+            textStyle={styles.fence}
+          />
+        );
+      },
       code_inline: (
         node: ASTNode,
         _children: ReactNode[],
